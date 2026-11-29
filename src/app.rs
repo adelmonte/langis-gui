@@ -199,8 +199,6 @@ pub struct App {
     handoff: Option<crate::handoff::Inbox>,
     /// Brings the window forward on Wayland; `None` elsewhere.
     activator: Option<crate::handoff::Activator>,
-    /// Wayland session, where hiding needs the compositor's help.
-    wayland: bool,
     /// A launch's activation token, used the frame after the window is
     /// shown (`Some(None)`: ask for one of our own).
     activate: Option<Option<String>>,
@@ -374,10 +372,6 @@ impl App {
             drops: crate::wayland_dnd::start(cc),
             handoff: None,
             activator: crate::handoff::Activator::new(cc),
-            wayland: {
-                use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
-                cc.display_handle().is_ok_and(|handle| matches!(handle.as_raw(), RawDisplayHandle::Wayland(_)))
-            },
             activate: None,
             pending_link: link,
             link_lookup: None,
@@ -535,39 +529,30 @@ impl App {
     }
 
     fn show_window(&mut self, ctx: &egui::Context) {
-        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-        if self.wayland {
-            // Wayland has no unminimize or raise request. The activation
-            // token brings the window forward; KWin also clears
-            // skipTaskbar and focuses it, off the UI thread because D-Bus
-            // and a temporary script file block.
-            match self.activator.as_mut() {
-                Some(activator) => activator.activate(None),
-                None => {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational));
-                }
+        // Wayland has no unminimize or raise request. The activation token
+        // brings the window forward; KWin also clears skipTaskbar and
+        // focuses it, off the UI thread because D-Bus and a temporary
+        // script file block.
+        match self.activator.as_mut() {
+            Some(activator) => activator.activate(None),
+            None => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational));
             }
-            std::thread::spawn(|| {
-                let _ = crate::kwin::set_hidden(false);
-            });
-        } else {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
+        std::thread::spawn(|| {
+            let _ = crate::kwin::set_hidden(false);
+        });
     }
 
     pub fn hide_window(&mut self, ctx: &egui::Context) {
-        if self.wayland {
-            // A Wayland toplevel cannot be unmapped or unminimized by the
-            // client. A minimize is the fallback; KWin can also take it off
-            // the taskbar. Its D-Bus work runs off the UI thread.
-            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-            std::thread::spawn(|| {
-                let _ = crate::kwin::set_hidden(true);
-            });
-            return;
-        }
-        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        // A Wayland toplevel cannot be unmapped or unminimized by the
+        // client. A minimize is the fallback; KWin can also take it off the
+        // taskbar. Its D-Bus work runs off the UI thread.
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        std::thread::spawn(|| {
+            let _ = crate::kwin::set_hidden(true);
+        });
     }
 
     /// The tray's requests, its count, and closing to the tray.

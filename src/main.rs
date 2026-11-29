@@ -212,8 +212,8 @@ fn main() -> eframe::Result {
     eframe::run_native("langis", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, args)))))
 }
 
-/// The window's icon for backends that take one (X11; Wayland and KDE's
-/// taskbar use the installed `langis` theme icon, from the .desktop entry).
+/// The window's icon (taskbars and launchers use the installed `langis`
+/// theme icon, from the .desktop entry).
 fn window_icon() -> std::sync::Arc<egui::IconData> {
     let png = include_bytes!("../assets/app/langis-256.png");
     let icon = image::load_from_memory_with_format(png, image::ImageFormat::Png).map(|image| image.into_rgba8());
