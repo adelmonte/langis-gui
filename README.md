@@ -46,7 +46,8 @@ Everything a linked Signal Desktop does, with its layout and wording
 
 - Desktop backups work, but no backup made here has been restored on a
   phone yet.
-- Donations are left out on purpose.
+- Donations are left out on purpose: no donate buttons, and none of
+  Signal's banners asking for one.
 - Languages written right to left, and others that need complex text
   shaping, aren't offered: egui can't draw them yet. Chinese, Japanese and
   Korean need a system font.

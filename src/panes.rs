@@ -1,6 +1,6 @@
 //! What sits around the chats: the state of the Calls and Stories tabs,
 //! chat details, the new chat and new group dialogs, chat list menus and
-//! folders, message requests, and the account's alerts (megaphones,
+//! folders, message requests, and the account's alerts (the username prompt,
 //! server alerts, captcha). Events the app doesn't handle itself come here.
 
 use std::time::Instant;
@@ -103,7 +103,6 @@ pub struct Panes {
     pub call_max: std::collections::HashMap<ConversationId, u32>,
 
     // The account's alerts.
-    pub megaphones: Vec<langis_core::megaphones::MegaphoneView>,
     /// Desktop's CallLinkPendingParticipantModal for this person.
     pub pending_person: Option<String>,
     /// The AvatarEditor for a new group's photo.
@@ -205,7 +204,6 @@ pub fn load_calls(app: &App) {
 /// Events the app itself doesn't take.
 pub fn on_event(app: &mut App, event: Event) {
     match event {
-        Event::Megaphones(list) => app.panes.megaphones = list,
         Event::StoriesChanged | Event::StorySettingsChanged => crate::stories::load(app),
         Event::StoryDownloadFailed { id } => {
             app.ctx.data_mut(|d| d.insert_temp(crate::stories::failed_id(id), true));
@@ -662,7 +660,7 @@ fn avatar_lightbox(app: &mut App, ui: &Ui) {
     }
 }
 
-/// Desktop's left pane notices: megaphones and server alerts, above the
+/// Desktop's left pane notices: the username prompt and server alerts, above the
 /// chat list.
 /// The username megaphone answered (Not now or Set up), kept so it doesn't
 /// come back.
@@ -670,7 +668,6 @@ pub const SETTING_USERNAME_MEGAPHONE: &str = "ui.username_megaphone";
 
 pub fn list_notices(app: &mut App, ui: &mut Ui, palette: &Palette) {
     use langis_core::server_alerts::ServerAlert;
-    let mut pressed = None;
     if app.panes.username_megaphone && !app.demo {
         let mut answer = None;
         card(ui, palette, |ui| {
@@ -693,26 +690,6 @@ pub fn list_notices(app: &mut App, ui: &mut Ui, palette: &Palette) {
                 app.panes.username_onboarding = true;
             }
         }
-    }
-    if let Some(m) = app.panes.megaphones.first().cloned() {
-        card(ui, palette, |ui| {
-            ui.label(RichText::new(&m.title).font(theme::semibold(14.)));
-            ui.label(RichText::new(&m.body).font(theme::regular(13.)).color(palette.text_secondary));
-            ui.horizontal(|ui| {
-                for (cta, label) in [m.secondary.clone(), m.primary.clone()].into_iter().flatten() {
-                    if ui.link(RichText::new(label).font(theme::medium(13.))).clicked() {
-                        pressed = Some((m.id.clone(), cta));
-                    }
-                }
-            });
-        });
-    }
-    if let Some((id, cta)) = pressed {
-        if cta == langis_core::megaphones::MegaphoneCta::Donate {
-            crate::chat::open_externally("https://signal.org/donate/");
-        }
-        app.panes.megaphones.retain(|m| m.id != id);
-        app.send(Command::PressMegaphone { id, cta });
     }
     if app.panes.server_alerts.contains_key(&ServerAlert::IdlePrimaryDevice) || app.panes.server_alerts.contains_key(&ServerAlert::CriticalIdlePrimaryDevice) {
         let critical = app.panes.server_alerts.contains_key(&ServerAlert::CriticalIdlePrimaryDevice);

@@ -52,7 +52,6 @@ const SCRIPT: [(Option<usize>, &str); 9] = [
 /// frame, since the chat list reloads from the store. Returns the group's
 /// members, whose names it set.
 fn rename(app: &mut App) -> Vec<String> {
-    app.panes.megaphones.clear();
     app.me.0 = "Fred Jones".into();
     let (mut person, mut group) = (0, 0);
     let mut members: Vec<String> = Vec::new();
