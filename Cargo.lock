@@ -3686,7 +3686,7 @@ dependencies = [
 
 [[package]]
 name = "langis-calls"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "ashpd",
@@ -3702,7 +3702,7 @@ dependencies = [
 
 [[package]]
 name = "langis-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "aes 0.9.4",
  "aes-gcm",
@@ -3760,7 +3760,7 @@ dependencies = [
 
 [[package]]
 name = "langis-emoji"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "fst",
  "serde_json",
@@ -3769,7 +3769,7 @@ dependencies = [
 
 [[package]]
 name = "langis-gui"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -3808,7 +3808,7 @@ dependencies = [
 
 [[package]]
 name = "langis-store"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "chrono",
  "libsqlite3-sys",
