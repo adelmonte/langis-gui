@@ -1145,6 +1145,7 @@ fn timeline(app: &mut App, ui: &mut Ui, palette: &Palette, chat: &mut ChatView, 
                 if chat.scroll_to_unread {
                     chat.scroll_to_unread = false;
                     ui.scroll_to_rect_animation(rect, Some(egui::Align::Min), egui::style::ScrollAnimation::none());
+                    ui.ctx().request_discard("timeline unread");
                 }
             }
             // Desktop's `CollapseSet`: a run of the same kind of update
@@ -1264,6 +1265,18 @@ fn timeline(app: &mut App, ui: &mut Ui, palette: &Palette, chat: &mut ChatView, 
         oldest_visible
     });
     let oldest_visible = output.inner;
+    // The offset is set before the content's height is known, so a frame
+    // whose content grew (a chat just opened, pictures taking their size)
+    // is drawn short of the end, and following it a frame late looks like
+    // sliding down. Such a frame is drawn again instead of shown.
+    let grew = (output.content_size.y - chat.last_height).abs() > 0.5;
+    let end = (output.content_size.y - output.inner_rect.height()).max(0.);
+    if chat.loaded && grew && (to_bottom || (chat.at_end && (output.state.clamped_offset().y - end).abs() < 0.5)) {
+        if to_bottom {
+            chat.scroll_to_bottom = chat.scroll_to_bottom.max(3);
+        }
+        ui.ctx().request_discard("timeline end");
+    }
     chat.last_height = output.content_size.y;
     if let Some(before) = chat.keep_from_height.take() {
         chat.pending_offset = Some(output.state.clamped_offset().y + (output.content_size.y - before).max(0.));
