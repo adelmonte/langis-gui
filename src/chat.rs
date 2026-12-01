@@ -1057,7 +1057,9 @@ fn last_seen_indicator(ui: &mut Ui, palette: &Palette, count: u32) -> Rect {
 
 fn timeline(app: &mut App, ui: &mut Ui, palette: &Palette, chat: &mut ChatView, c: &langis_store::Conversation, actions: &mut Vec<Action>) {
     let group = c.kind == ConversationKind::Group;
-    let typing: Vec<String> = app.typing.get(&chat.id).map(|t| t.iter().cloned().collect()).unwrap_or_default();
+    let mut typing: Vec<(&String, &Instant)> = app.typing.get(&chat.id).map(|t| t.iter().collect()).unwrap_or_default();
+    typing.sort_by_key(|(_, since)| **since);
+    let typing: Vec<String> = typing.into_iter().map(|(author, _)| author.clone()).collect();
     let mut scroll = egui::ScrollArea::vertical().id_salt(("timeline", &chat.id.0)).auto_shrink(false).stick_to_bottom(chat.at_end);
     let to_bottom = chat.scroll_to_bottom > 0;
     if to_bottom {

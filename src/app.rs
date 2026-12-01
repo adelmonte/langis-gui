@@ -2,7 +2,7 @@
 //! out, events come in on a thread that wakes the UI, and store reads run
 //! on the backend's runtime and come back as [`Loaded`].
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
@@ -161,7 +161,8 @@ pub struct App {
     pub selected: Option<ConversationId>,
     pub chat: Option<ChatView>,
     pub names: HashMap<String, String>,
-    pub typing: HashMap<ConversationId, HashSet<String>>,
+    /// Who is typing where, and since when they last said so.
+    pub typing: HashMap<ConversationId, HashMap<String, Instant>>,
     pub call: Option<CallUpdate>,
     pub call_view: crate::call::CallView,
     /// Voice messages and audio files playing in the chat.
@@ -625,6 +626,12 @@ impl App {
                 }
             }
         }
+        // Desktop's typing timer: a typist whose "stopped" never arrives is
+        // dropped 15 seconds after their last "started".
+        self.typing.retain(|_, set| {
+            set.retain(|_, since| since.elapsed() < TYPING_TIMEOUT);
+            !set.is_empty()
+        });
         while let Some(event) = self.events.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.diag.event(&event);
             self.on_event(event);
@@ -822,7 +829,11 @@ impl App {
             }
             Event::Typing { conversation, author, started } => {
                 let set = self.typing.entry(conversation).or_default();
-                if started { set.insert(author) } else { set.remove(&author) };
+                if started {
+                    set.insert(author, Instant::now());
+                } else {
+                    set.remove(&author);
+                }
             }
             Event::Call(update) => {
                 // Desktop's presenting toasts: someone, or we, stopped.
@@ -1651,6 +1662,8 @@ pub fn device_name() -> String {
     }
 }
 
+/// Desktop clears a typing indicator 15 seconds after it last heard "started".
+const TYPING_TIMEOUT: Duration = Duration::from_secs(15);
 const ALREADY_RUNNING: &str = "langis-gui is already running for this account. Switch to its window (or close it first).";
 
 /// Whether another running copy holds the data directory (the backend's
