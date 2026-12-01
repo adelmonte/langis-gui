@@ -3769,7 +3769,7 @@ dependencies = [
 
 [[package]]
 name = "langis-gui"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "ab_glyph",
  "anyhow",
