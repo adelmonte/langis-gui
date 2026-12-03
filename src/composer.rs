@@ -692,7 +692,11 @@ fn input_row(app: &mut App, ui: &mut Ui, palette: &Palette, chat: &mut ChatView,
                     preview_card(ui, palette, chat);
                 }
                 let max_h = if chat.composer_large { (ui.ctx().content_rect().height() * 0.45).max(120.) } else { 60. };
-                egui::ScrollArea::vertical().max_height(max_h).min_scrolled_height(if chat.composer_large { max_h } else { 20. }).stick_to_bottom(true).show(ui, |ui| {
+                // The panel offers only last frame's height, and a scroll
+                // area never grows past what it's offered, so it's asked for
+                // the text's height as its minimum.
+                let text_h = layout(ui, &chat.composer, &chat.spans, palette, width - 24., spell).size().y.clamp(20., max_h);
+                egui::ScrollArea::vertical().max_height(max_h).min_scrolled_height(if chat.composer_large { max_h } else { text_h }).stick_to_bottom(true).show(ui, |ui| {
                     // The theme's 28px interact height would make one line
                     // taller than the input, and scroll it.
                     ui.spacing_mut().interact_size.y = 20.;
