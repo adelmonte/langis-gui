@@ -149,6 +149,9 @@ pub struct App {
     /// shown once it's empty (Desktop's notifications stay disabled until
     /// `onEmpty`, then show only the latest).
     held_notify: Option<(ConversationId, i64, bool, bool)>,
+    /// The desktop notifications still up, by chat, so reading a chat
+    /// closes its own (Desktop's `NotificationService.removeBy`).
+    shown_notifications: std::sync::Arc<std::sync::Mutex<HashMap<ConversationId, Vec<u32>>>>,
     pub tab: Tab,
     pub conversations: Vec<Conversation>,
     pub search: String,
@@ -322,6 +325,7 @@ impl App {
             link_other_account: false,
             history: None,
             held_notify: None,
+            shown_notifications: Default::default(),
             tab: Tab::Chats,
             conversations: Vec::new(),
             search: String::new(),
@@ -433,6 +437,9 @@ impl App {
     }
 
     pub fn send(&self, command: Command) {
+        if let Command::MarkRead { conversation } = &command {
+            self.close_notifications(conversation);
+        }
         if let Some(backend) = &self.backend {
             backend.send(command);
         }
@@ -440,6 +447,21 @@ impl App {
 
     /// Runs `read` against the store on the backend's runtime; its result
     /// comes back through [`App::poll`].
+    /// Takes down the desktop notifications `conversation` has up, through
+    /// the notification server's `CloseNotification`.
+    fn close_notifications(&self, conversation: &ConversationId) {
+        let Some(ids) = self.shown_notifications.lock().unwrap().remove(conversation) else { return };
+        std::thread::spawn(move || {
+            let Ok(conn) = zbus::blocking::Connection::session() else { return };
+            for id in ids {
+                let closed = conn.call_method(Some("org.freedesktop.Notifications"), "/org/freedesktop/Notifications", Some("org.freedesktop.Notifications"), "CloseNotification", &(id,));
+                if let Err(error) = closed {
+                    tracing::warn!(%error, "couldn't close a notification");
+                }
+            }
+        });
+    }
+
     pub fn load<F>(&self, read: impl FnOnce(langis_store::AppDb) -> F)
     where
         F: Future<Output = Option<Loaded>> + Send + 'static,
@@ -1027,6 +1049,12 @@ impl App {
                         self.names.insert(sid.to_owned(), c.title.clone());
                     }
                 }
+                // Read elsewhere, as on the phone: its notifications go too.
+                for c in &list {
+                    if c.unread_count == 0 && !c.marked_unread {
+                        self.close_notifications(&c.id);
+                    }
+                }
                 self.conversations = list;
             }
             Loaded::Messages { conversation, older, messages } => {
@@ -1063,28 +1091,46 @@ impl App {
             }
             Loaded::Notify { title, body, conversation } => {
                 let (tx, ctx) = (self.loaded_tx.clone(), self.ctx.clone());
+                let shown_notifications = self.shown_notifications.clone();
                 std::thread::spawn(move || {
                     // A click on Desktop's notification brings the window
                     // up on the chat (the server's "default" action).
                     let shown = notify_rust::Notification::new().appname("langis").summary(&title).body(&escape_markup(&body)).action("default", "Open").show();
                     match shown {
-                        Ok(handle) => handle.wait_for_action(|action| {
-                            if action != "default" {
-                                return;
+                        Ok(handle) => {
+                            let id = handle.id();
+                            if let Some(c) = &conversation {
+                                shown_notifications.lock().unwrap().entry(c.clone()).or_default().push(id);
                             }
-                            let open = Loaded::Apply(Box::new(move |app: &mut App| {
-                                let ctx = app.ctx.clone();
-                                app.show_window(&ctx);
-                                if let Some(id) = conversation {
-                                    app.tab = Tab::Chats;
-                                    if app.selected.as_ref() != Some(&id) {
-                                        app.open(id);
+                            let key = conversation.clone();
+                            handle.wait_for_action(|action| {
+                                if action != "default" {
+                                    return;
+                                }
+                                let open = Loaded::Apply(Box::new(move |app: &mut App| {
+                                    let ctx = app.ctx.clone();
+                                    app.show_window(&ctx);
+                                    if let Some(id) = conversation {
+                                        app.tab = Tab::Chats;
+                                        if app.selected.as_ref() != Some(&id) {
+                                            app.open(id);
+                                        }
+                                    }
+                                }));
+                                let _ = tx.send(open);
+                                ctx.request_repaint();
+                            });
+                            // Closed, clicked or dismissed: no longer ours to close.
+                            if let Some(c) = key {
+                                let mut shown = shown_notifications.lock().unwrap();
+                                if let Some(ids) = shown.get_mut(&c) {
+                                    ids.retain(|&i| i != id);
+                                    if ids.is_empty() {
+                                        shown.remove(&c);
                                     }
                                 }
-                            }));
-                            let _ = tx.send(open);
-                            ctx.request_repaint();
-                        }),
+                            }
+                        }
                         Err(error) => tracing::warn!(%error, "couldn't show a notification"),
                     }
                 });
