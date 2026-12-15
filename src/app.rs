@@ -38,7 +38,8 @@ pub enum Loaded {
     Found(crate::search::Found),
     Conversations(Vec<Conversation>),
     Messages { conversation: ConversationId, older: bool, messages: Vec<Message> },
-    Message(Message),
+    /// A message reread after it changed, with the number of that read.
+    Message(Message, u64),
     Names(Vec<(String, String)>),
     /// Who's stopping a send (`(service id, name)`), and what to do after.
     Unverified { conversation: ConversationId, people: Vec<(String, String)>, then: PendingSend },
@@ -166,6 +167,11 @@ pub struct App {
     pub names: HashMap<String, String>,
     /// Who is typing where, and since when they last said so.
     pub typing: HashMap<ConversationId, HashMap<String, Instant>>,
+    /// The latest read asked for each changed message: reads run side by
+    /// side and can finish out of order, so an older one is dropped rather
+    /// than undo a newer status.
+    message_reads: HashMap<i64, u64>,
+    next_read: u64,
     pub call: Option<CallUpdate>,
     pub call_view: crate::call::CallView,
     /// Voice messages and audio files playing in the chat.
@@ -336,6 +342,8 @@ impl App {
             chat: None,
             names: HashMap::new(),
             typing: HashMap::new(),
+            message_reads: HashMap::new(),
+            next_read: 0,
             call: None,
             call_view: Default::default(),
             audio: Default::default(),
@@ -824,7 +832,10 @@ impl App {
             }
             Event::MessageChanged { conversation, message_id } => {
                 if self.selected.as_ref() == Some(&conversation) {
-                    self.load(move |db| async move { db.message(message_id).await.ok().flatten().map(Loaded::Message) });
+                    self.next_read += 1;
+                    let read = self.next_read;
+                    self.message_reads.insert(message_id, read);
+                    self.load(move |db| async move { db.message(message_id).await.ok().flatten().map(|m| Loaded::Message(m, read)) });
                     // Only while the newest messages are in view, as Desktop
                     // marks read what's been scrolled to.
                     if self.focused && self.chat.as_ref().is_none_or(|c| !c.scrolled_up) {
@@ -1062,7 +1073,10 @@ impl App {
                     chat.take_page(messages, older);
                 }
             }
-            Loaded::Message(message) => {
+            Loaded::Message(message, read) => {
+                if self.message_reads.get(&message.id).is_some_and(|latest| *latest > read) {
+                    return;
+                }
                 self.lightbox_update(&message);
                 if let Some(chat) = self.chat.as_mut().filter(|c| c.id == message.conversation_id) {
                     chat.upsert(message);
