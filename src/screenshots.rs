@@ -386,6 +386,11 @@ fn screenshots_composer() {
     harness.state_mut().chat.as_mut().unwrap().composer = "Packing list:\nwater\nsnacks\nheadlamp".into();
     wait(&mut harness, "multiline", |_| true);
     save(&mut harness, "composer-multiline");
+    // Expanded: the buttons in a row below, ending in send.
+    harness.state_mut().chat.as_mut().unwrap().composer_large = true;
+    wait(&mut harness, "large", |_| true);
+    save(&mut harness, "composer-large");
+    harness.state_mut().chat.as_mut().unwrap().composer_large = false;
     harness.state_mut().chat.as_mut().unwrap().composer.clear();
 
     // Files waiting to go: a photo and a document.

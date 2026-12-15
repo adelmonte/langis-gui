@@ -656,27 +656,26 @@ fn input_row(app: &mut App, ui: &mut Ui, palette: &Palette, chat: &mut ChatView,
     // Buttons sit on the input's bottom edge, a top-aligned row padded by
     // the input's height last frame (a bottom-aligned row would stretch to
     // the panel).
-    let at_bottom = |ui: &mut Ui, size: f32, add: &mut dyn FnMut(&mut Ui)| {
-        ui.vertical(|ui| {
-            ui.add_space((row_h - size - (32. - size) / 2.).max(0.));
-            add(ui);
-        });
-    };
+    let at_bottom = |ui: &mut Ui, size: f32, add: &mut dyn FnMut(&mut Ui)| bottom_aligned(ui, row_h, size, add);
+    // Desktop's large composer (`CompositionArea--large`): the input takes
+    // the whole row, and its buttons move to a row of their own below it,
+    // ending in the send button.
+    let large = chat.composer_large;
+    let editing = chat.editing.is_some();
+    let dirty = !chat.composer.is_empty() || !chat.staged.is_empty() || chat.gif_draft.is_some();
+    let mut fun = None;
+    let mut plus = None;
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing = Vec2::ZERO;
-        let editing = chat.editing.is_some();
-        let dirty = !chat.composer.is_empty() || !chat.staged.is_empty() || chat.gif_draft.is_some();
         let right_w = if editing { 4. + 28. + 16. + 28. + 4. + 4. + 32. } else if dirty { 4. + 32. } else { 4. + 32. + 8. + 32. } ;
-        let width = (ui.available_width() - (4. + 32. + 4.) - 12. - right_w).max(100.);
+        let width = if large { (ui.available_width() - 4. - 6. - 6. - 4.).max(100.) } else { (ui.available_width() - (4. + 32. + 4.) - 12. - right_w).max(100.) };
         ui.add_space(4.);
-        let mut fun = None;
-        at_bottom(ui, 32., &mut |ui| fun = Some(widgets::axo_icon_button(ui, "face-smiling", "Emoji, stickers and GIFs")));
-        let fun = fun.unwrap();
-        if fun.clicked() {
-            chat.emoji_open = !chat.emoji_open;
+        if large {
+            ui.add_space(6.);
+        } else {
+            at_bottom(ui, 32., &mut |ui| fun = Some(widgets::axo_icon_button(ui, "face-smiling", "Emoji, stickers and GIFs")));
+            ui.add_space(4. + 6.);
         }
-        ui.add_space(4. + 6.);
-        let large = chat.composer_large;
         let spans = chat.spans.clone();
         let pal = *palette;
         let spell = app.input.spell;
@@ -705,7 +704,7 @@ fn input_row(app: &mut App, ui: &mut Ui, palette: &Palette, chat: &mut ChatView,
                             .frame(egui::Frame::NONE)
                             .margin(egui::Margin::ZERO)
                             .desired_rows(1)
-                            .min_size(Vec2::new(0., 20.))
+                            .min_size(Vec2::new(0., if large { max_h } else { 20. }))
                             .desired_width(width - 24.)
                             .font(theme::regular(14.))
                             .layouter(&mut layouter)
@@ -869,50 +868,62 @@ fn input_row(app: &mut App, ui: &mut Ui, palette: &Palette, chat: &mut ChatView,
         if !response.has_focus() && app.safety.is_none() && app.lightbox.is_none() && chat.dialog.is_none() && ui.memory(|m| m.focused().is_none()) {
             response.request_focus();
         }
-        ui.add_space(6. + 4.);
-        if editing {
-            // Desktop's discard and accept buttons while editing.
-            let mut r = None;
-            at_bottom(ui, 28., &mut |ui| r = Some(ui.allocate_exact_size(Vec2::splat(28.), Sense::click())));
-            let (discard, r) = r.unwrap();
-            ui.painter().circle_filled(discard.center(), 14., theme::rgb(0x848484));
-            theme::paint_symbol(ui.painter(), "x", discard.center(), 20., Color32::WHITE);
-            if r.on_hover_text("Discard edit").clicked() {
-                chat.editing = None;
-                chat.composer.clear();
-                chat.spans.clear();
-                chat.preview.reset();
+        if !large {
+            ui.add_space(6. + 4.);
+            if editing {
+                send |= edit_buttons(ui, chat, &at_bottom);
+                ui.add_space(4. + 4.);
+            } else if !dirty {
+                let mut mic = false;
+                at_bottom(ui, 32., &mut |ui| mic = widgets::axo_icon_button(ui, "mic", tr("Voice message")).clicked());
+                if mic {
+                    crate::voice::start(app, chat);
+                }
+                ui.add_space(4. + 4.);
             }
-            ui.add_space(16.);
-            let mut r = None;
-            at_bottom(ui, 28., &mut |ui| r = Some(ui.allocate_exact_size(Vec2::splat(28.), Sense::click())));
-            let (accept, r) = r.unwrap();
-            ui.painter().circle_filled(accept.center(), 14., theme::rgb(0x2c6bed));
-            theme::paint_symbol(ui.painter(), "check", accept.center(), 20., Color32::WHITE);
-            if r.on_hover_text("Save").clicked() {
-                send = true;
-            }
-            ui.add_space(4. + 4.);
-        } else if !dirty {
-            let mut mic = false;
-            at_bottom(ui, 32., &mut |ui| mic = widgets::axo_icon_button(ui, "mic", tr("Voice message")).clicked());
-            if mic {
-                crate::voice::start(app, chat);
-            }
-            ui.add_space(4. + 4.);
-        }
-        let mut plus = None;
-        at_bottom(ui, 32., &mut |ui| plus = Some(widgets::axo_icon_button(ui, "plus", tr("Add attachment or poll"))));
-        let plus = plus.unwrap();
-        ui.add_space(4.);
-        attach_menu(app, ui, &plus, chat, c);
-        if chat.emoji_open {
-            let anchor = fun.rect.left_top();
-            if let Some(picked) = crate::fun::show(app, ui.ctx(), anchor, chat, c) {
-                insert_at_cursor(ui.ctx(), id, chat, picked);
-            }
+            at_bottom(ui, 32., &mut |ui| plus = Some(widgets::axo_icon_button(ui, "plus", tr("Add attachment or poll"))));
+            ui.add_space(4.);
         }
     });
+    if large {
+        let control = |ui: &mut Ui, size: f32, add: &mut dyn FnMut(&mut Ui)| bottom_aligned(ui, 32., size, add);
+        ui.add_space(8.);
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            ui.add_space(4.);
+            control(ui, 32., &mut |ui| fun = Some(widgets::axo_icon_button(ui, "face-smiling", "Emoji, stickers and GIFs")));
+            ui.add_space(4.);
+            control(ui, 32., &mut |ui| plus = Some(widgets::axo_icon_button(ui, "plus", tr("Add attachment or poll"))));
+            ui.add_space(4.);
+            if !editing && !dirty {
+                let mut mic = false;
+                control(ui, 32., &mut |ui| mic = widgets::axo_icon_button(ui, "mic", tr("Voice message")).clicked());
+                if mic {
+                    crate::voice::start(app, chat);
+                }
+            }
+            if editing {
+                ui.add_space((ui.available_width() - (28. + 16. + 28. + 4. + 4.)).max(0.));
+                send |= edit_buttons(ui, chat, &control);
+            } else if dirty {
+                ui.add_space((ui.available_width() - (32. + 4.)).max(0.));
+                let mut clicked = false;
+                control(ui, 32., &mut |ui| clicked = send_button(ui, palette).clicked());
+                send |= clicked;
+            }
+        });
+    }
+    let (fun, plus) = (fun.expect("the emoji button"), plus.expect("the attachment button"));
+    if fun.clicked() {
+        chat.emoji_open = !chat.emoji_open;
+    }
+    attach_menu(app, ui, &plus, chat, c);
+    if chat.emoji_open {
+        let anchor = fun.rect.left_top();
+        if let Some(picked) = crate::fun::show(app, ui.ctx(), anchor, chat, c) {
+            insert_at_cursor(ui.ctx(), input_id(&c.id), chat, picked);
+        }
+    }
 
     if let Some((replace, hits)) = emoji_list {
         let mut chosen = picked_emoji.map(|i| hits[i.min(hits.len() - 1)]);
@@ -1050,6 +1061,48 @@ fn insert_at_cursor(ctx: &egui::Context, id: egui::Id, chat: &mut ChatView, text
 
 /// Desktop's + menu: photos and videos, a file, a poll, a contact. View-once media is
 /// ours here until drafts can carry Desktop's view-once toggle.
+/// Lays out `add`'s `size`px widget on the bottom of a row of `row_h`,
+/// centered as on a 32px button.
+fn bottom_aligned(ui: &mut Ui, row_h: f32, size: f32, add: &mut dyn FnMut(&mut Ui)) {
+    ui.vertical(|ui| {
+        ui.add_space((row_h - size - (32. - size) / 2.).max(0.));
+        add(ui);
+    });
+}
+
+/// Desktop's discard and accept buttons while editing; true on accept.
+fn edit_buttons(ui: &mut Ui, chat: &mut ChatView, at_bottom: &dyn Fn(&mut Ui, f32, &mut dyn FnMut(&mut Ui))) -> bool {
+    let mut r = None;
+    at_bottom(ui, 28., &mut |ui| r = Some(ui.allocate_exact_size(Vec2::splat(28.), Sense::click())));
+    let (discard, r) = r.unwrap();
+    ui.painter().circle_filled(discard.center(), 14., theme::rgb(0x848484));
+    theme::paint_symbol(ui.painter(), "x", discard.center(), 20., Color32::WHITE);
+    if r.on_hover_text("Discard edit").clicked() {
+        chat.editing = None;
+        chat.composer.clear();
+        chat.spans.clear();
+        chat.preview.reset();
+    }
+    ui.add_space(16.);
+    let mut r = None;
+    at_bottom(ui, 28., &mut |ui| r = Some(ui.allocate_exact_size(Vec2::splat(28.), Sense::click())));
+    let (accept, r) = r.unwrap();
+    ui.painter().circle_filled(accept.center(), 14., theme::rgb(0x2c6bed));
+    theme::paint_symbol(ui.painter(), "check", accept.center(), 20., Color32::WHITE);
+    r.on_hover_text("Save").clicked()
+}
+
+/// Desktop's `CompositionArea__send-button`: a 32px accent circle with the
+/// send symbol in white.
+fn send_button(ui: &mut Ui, palette: &Palette) -> egui::Response {
+    let (rect, r) = ui.allocate_exact_size(Vec2::splat(32.), Sense::click());
+    let fill = if r.is_pointer_button_down_on() { palette.badge.gamma_multiply(0.8) } else if r.hovered() { palette.badge.gamma_multiply(0.9) } else { palette.badge };
+    ui.painter().circle_filled(rect.center(), 16., fill);
+    theme::paint_symbol(ui.painter(), "send-fill", rect.center(), 20., Color32::WHITE);
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Send message")));
+    r.on_hover_text(tr("Send message"))
+}
+
 fn attach_menu(app: &mut App, ui: &Ui, plus: &egui::Response, chat: &mut ChatView, _c: &langis_store::Conversation) {
     let mut choice = None;
     crate::menu::dropdown(ui, plus, egui::Id::unique("composer-add-menu"), |m| {
