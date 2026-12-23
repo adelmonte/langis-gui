@@ -5,35 +5,40 @@
 //! texture, from the first time it's drawn. Every chat opened added its
 //! photos. `thumb://{max}/{path}` decodes on a worker, shrinks the picture
 //! to fit `max` pixels a side, and `evict` forgets what hasn't been drawn
-//! for a while.
+//! for a while. It's egui's texture loader for these, not its image loader:
+//! egui then asks here at every draw, and no copy of the pixels is kept
+//! once they're a texture.
 
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use egui::load::{ImageLoadResult, ImageLoader, ImagePoll, LoadError, SizeHint};
-use egui::{ColorImage, Context, Rect, Vec2};
+use egui::load::{LoadError, SizeHint, SizedTexture, TextureLoadResult, TextureLoader, TexturePoll};
+use egui::{ColorImage, Context, Rect, TextureHandle, TextureOptions, Vec2};
 
 const SCHEME: &str = "thumb://";
 const WORKERS: usize = 4;
 
 enum State {
     Pending,
-    Ready(Arc<ColorImage>),
+    Ready(TextureHandle),
     Failed(String),
 }
 
 struct Entry {
     state: State,
+    /// When it was last drawn.
     used: Instant,
 }
 
-type Job = (String, u32, String);
+type Job = (String, u32, String, TextureOptions);
 
 pub struct Thumbs {
     cache: Arc<Mutex<HashMap<String, Entry>>>,
     jobs: Mutex<Sender<Job>>,
+    /// When the last frame began.
+    frame: Mutex<Instant>,
 }
 
 /// The URI for `path` drawn at `size` points: its longer side in pixels,
@@ -89,22 +94,27 @@ impl Thumbs {
             let (rx, cache, ctx) = (rx.clone(), cache.clone(), ctx.clone());
             std::thread::spawn(move || worker(&rx, &cache, &ctx));
         }
-        let thumbs = Arc::new(Self { cache, jobs: Mutex::new(tx) });
-        ctx.add_image_loader(thumbs.clone());
+        let thumbs = Arc::new(Self { cache, jobs: Mutex::new(tx), frame: Mutex::new(Instant::now()) });
+        ctx.add_texture_loader(thumbs.clone());
         thumbs
     }
 
-    /// Forgets what hasn't been drawn in `idle` (its picture and its
-    /// texture).
+    /// Call as each frame begins, before anything is drawn.
+    pub fn begin_frame(&self) {
+        if let Ok(mut frame) = self.frame.lock() {
+            *frame = Instant::now();
+        }
+    }
+
+    /// Forgets what hasn't been drawn in `idle`.
     pub fn evict(&self, ctx: &Context, idle: Duration) {
-        // Counted from the last drawn image, not the clock: a window left
-        // alone redraws only every 30 seconds, and what it shows then must
-        // not be let go just before it's drawn (every picture blinked).
+        // What the last frame drew stays, however long ago that was: a
+        // window left alone redraws only every 30 seconds, and what it
+        // shows then must not be let go just before it's drawn (every
+        // picture blinked).
+        let Ok(frame) = self.frame.lock().map(|f| *f) else { return };
         let stale: Vec<String> = match self.cache.lock() {
-            Ok(cache) => {
-                let Some(newest) = cache.values().map(|e| e.used).max() else { return };
-                cache.iter().filter(|(_, e)| !matches!(e.state, State::Pending) && newest.duration_since(e.used) >= idle).map(|(uri, _)| uri.clone()).collect()
-            }
+            Ok(cache) => cache.iter().filter(|(_, e)| !matches!(e.state, State::Pending) && e.used < frame && e.used.elapsed() >= idle).map(|(uri, _)| uri.clone()).collect(),
             Err(_) => return,
         };
         if stale.is_empty() {
@@ -123,9 +133,9 @@ fn worker(rx: &Mutex<Receiver<Job>>, cache: &Mutex<HashMap<String, Entry>>, ctx:
             Ok(rx) => rx.recv(),
             Err(_) => return,
         };
-        let Ok((uri, max, path)) = job else { return };
+        let Ok((uri, max, path, options)) = job else { return };
         let state = match decode(&path, max) {
-            Ok(image) => State::Ready(Arc::new(image)),
+            Ok(image) => State::Ready(ctx.load_texture(&uri, image, options)),
             Err(error) => State::Failed(error),
         };
         if let Ok(mut cache) = cache.lock()
@@ -138,12 +148,12 @@ fn worker(rx: &Mutex<Receiver<Job>>, cache: &Mutex<HashMap<String, Entry>>, ctx:
     }
 }
 
-impl ImageLoader for Thumbs {
+impl TextureLoader for Thumbs {
     fn id(&self) -> &str {
         "langis::thumbs"
     }
 
-    fn load(&self, _ctx: &Context, uri: &str, _: SizeHint) -> ImageLoadResult {
+    fn load(&self, _ctx: &Context, uri: &str, options: TextureOptions, _: SizeHint) -> TextureLoadResult {
         let Some(rest) = uri.strip_prefix(SCHEME) else { return Err(LoadError::NotSupported) };
         let Some((max, path)) = rest.split_once('/') else { return Err(LoadError::NotSupported) };
         let max: u32 = max.parse().map_err(|_| LoadError::NotSupported)?;
@@ -151,16 +161,16 @@ impl ImageLoader for Thumbs {
         if let Some(entry) = cache.get_mut(uri) {
             entry.used = Instant::now();
             return match &entry.state {
-                State::Pending => Ok(ImagePoll::Pending { size: None }),
-                State::Ready(image) => Ok(ImagePoll::Ready { image: image.clone() }),
+                State::Pending => Ok(TexturePoll::Pending { size: None }),
+                State::Ready(texture) => Ok(TexturePoll::Ready { texture: SizedTexture::from_handle(texture) }),
                 State::Failed(error) => Err(LoadError::Loading(error.clone())),
             };
         }
         cache.insert(uri.to_owned(), Entry { state: State::Pending, used: Instant::now() });
         if let Ok(jobs) = self.jobs.lock() {
-            let _ = jobs.send((uri.to_owned(), max, path.to_owned()));
+            let _ = jobs.send((uri.to_owned(), max, path.to_owned(), options));
         }
-        Ok(ImagePoll::Pending { size: None })
+        Ok(TexturePoll::Pending { size: None })
     }
 
     fn forget(&self, uri: &str) {
@@ -176,7 +186,7 @@ impl ImageLoader for Thumbs {
     }
 
     fn byte_size(&self) -> usize {
-        self.cache.lock().map(|c| c.values().map(|e| if let State::Ready(i) = &e.state { i.pixels.len() * 4 } else { 0 }).sum()).unwrap_or(0)
+        self.cache.lock().map(|c| c.values().map(|e| if let State::Ready(t) = &e.state { t.byte_size() } else { 0 }).sum()).unwrap_or(0)
     }
 }
 
@@ -194,17 +204,30 @@ mod tests {
         let uri = uri(&ctx, path.to_str().unwrap(), Vec2::new(300., 225.));
         assert!(uri.starts_with("thumb://512/"), "{uri}");
         let deadline = Instant::now() + Duration::from_secs(10);
-        let image = loop {
-            match ctx.try_load_image(&uri, SizeHint::default()) {
-                Ok(ImagePoll::Ready { image }) => break image,
-                Ok(ImagePoll::Pending { .. }) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+        let texture = loop {
+            match ctx.try_load_texture(&uri, TextureOptions::LINEAR, SizeHint::default()) {
+                Ok(TexturePoll::Ready { texture }) => break texture,
+                Ok(TexturePoll::Pending { .. }) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
                 other => panic!("{:?}", other.err()),
             }
         };
-        assert_eq!(image.size, [512, 384]);
+        assert_eq!(texture.size, Vec2::new(512., 384.));
+        // Nothing drawn since: it's still on screen.
+        thumbs.evict(&ctx, Duration::ZERO);
+        assert!(thumbs.byte_size() > 0);
+        assert!(ctx.tex_manager().read().meta(texture.id).is_some());
+        // Drawn again in the next frame.
+        thumbs.begin_frame();
+        ctx.try_load_texture(&uri, TextureOptions::LINEAR, SizeHint::default()).unwrap();
+        thumbs.evict(&ctx, Duration::ZERO);
+        assert!(thumbs.byte_size() > 0);
+        // A frame without it, with nothing else loaded.
+        thumbs.begin_frame();
+        thumbs.evict(&ctx, Duration::from_secs(60));
         assert!(thumbs.byte_size() > 0);
         thumbs.evict(&ctx, Duration::ZERO);
         assert_eq!(thumbs.byte_size(), 0);
+        assert!(ctx.tex_manager().read().meta(texture.id).is_none());
     }
 
     #[test]

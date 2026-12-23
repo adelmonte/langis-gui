@@ -1620,6 +1620,7 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.thumbs.begin_frame();
         crate::interaction::begin(self, ui.ctx());
         crate::view::show(self, ui);
         crate::interaction::end(self, ui.ctx());
