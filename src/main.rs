@@ -172,6 +172,7 @@ fn init_logging(args: &Args) {
 }
 
 fn main() -> eframe::Result {
+    limit_allocator();
     let args = match Args::parse() {
         Ok(args) => args,
         Err(error) => {
@@ -210,6 +211,19 @@ fn main() -> eframe::Result {
     }
     let options = eframe::NativeOptions { viewport, ..Default::default() };
     eframe::run_native("langis", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, args)))))
+}
+
+/// Keeps glibc from holding on to freed memory: it makes a pool per thread
+/// (there are some 70), and after one large buffer is freed it serves the
+/// next ones from those pools, where they leave holes. Two pools, and any
+/// buffer from 256 KB on is mapped by itself and given back when freed.
+fn limit_allocator() {
+    // SAFETY: mallopt only sets the allocator's parameters, before any
+    // other thread runs.
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 2);
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 256 * 1024);
+    }
 }
 
 /// The window's icon (taskbars and launchers use the installed `langis`
