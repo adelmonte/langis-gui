@@ -209,7 +209,7 @@ fn main() -> eframe::Result {
             viewport = viewport.with_position(pos);
         }
     }
-    let options = eframe::NativeOptions { viewport, ..Default::default() };
+    let options = eframe::NativeOptions { viewport, wgpu_options: gpu_options(), ..Default::default() };
     eframe::run_native("langis", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, args)))))
 }
 
@@ -224,6 +224,21 @@ fn limit_allocator() {
         libc::mallopt(libc::M_ARENA_MAX, 2);
         libc::mallopt(libc::M_MMAP_THRESHOLD, 256 * 1024);
     }
+}
+
+/// eframe's GPU setup, but memory taken in small blocks. By default wgpu
+/// takes it 128 to 256 MB at a time and gives a block back only once it's
+/// empty, so one icon could hold all of it.
+fn gpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
+    let mut options = eframe::NativeOptions::default().wgpu_options;
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_setup {
+        let device = setup.device_descriptor.clone();
+        setup.device_descriptor = std::sync::Arc::new(move |adapter| eframe::wgpu::DeviceDescriptor {
+            memory_hints: eframe::wgpu::MemoryHints::MemoryUsage,
+            ..device(adapter)
+        });
+    }
+    options
 }
 
 /// The window's icon (taskbars and launchers use the installed `langis`
